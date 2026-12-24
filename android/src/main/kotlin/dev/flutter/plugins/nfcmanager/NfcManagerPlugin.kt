@@ -33,6 +33,23 @@ class NfcManagerPlugin: FlutterPlugin, ActivityAware, HostApiPigeon, BroadcastRe
   private var adapter: NfcAdapter? = null
   private var cachedTags: MutableMap<String, Tag> = mutableMapOf()
   private var connectedTech: TagTechnology? = null
+  private var generation = 0L
+
+  private fun closeTech() {
+    val tech = connectedTech
+    connectedTech = null
+    try {
+      tech?.close()
+    } catch (_: java.io.IOException) {
+      // The tag may already be out of range.
+    }
+  }
+
+  private fun clearSession() {
+    generation++
+    closeTech()
+    cachedTags.clear()
+  }
 
   override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
     HostApiPigeon.setUp(flutterPluginBinding.binaryMessenger, this)
@@ -41,6 +58,7 @@ class NfcManagerPlugin: FlutterPlugin, ActivityAware, HostApiPigeon, BroadcastRe
   }
 
   override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+    clearSession()
     HostApiPigeon.setUp(binding.binaryMessenger, null)
   }
 
@@ -58,11 +76,11 @@ class NfcManagerPlugin: FlutterPlugin, ActivityAware, HostApiPigeon, BroadcastRe
   }
 
   override fun onDetachedFromActivityForConfigChanges() {
-    // noop
+    clearSession()
   }
 
   override fun onDetachedFromActivity() {
-    // noop
+    clearSession()
   }
 
   override fun onReceive(context: Context?, intent: Intent?) {
@@ -91,12 +109,19 @@ class NfcManagerPlugin: FlutterPlugin, ActivityAware, HostApiPigeon, BroadcastRe
   }
 
   override fun nfcAdapterEnableReaderMode(flags: List<ReaderFlagPigeon>) {
-    getAdapter().enableReaderMode(activity, { onTagDiscovered(it) }, toInt(flags), null)
+    clearSession()
+    val current = generation
+    val host = activity
+    getAdapter().enableReaderMode(host, { tag ->
+      host.runOnUiThread {
+        if (generation == current) onTagDiscovered(tag)
+      }
+    }, toInt(flags), null)
   }
 
   override fun nfcAdapterDisableReaderMode() {
+    clearSession()
     getAdapter().disableReaderMode(activity)
-    cachedTags.clear() // Consider when to remove the tag.
   }
 
   override fun ndefGetNdefMessage(handle: String): NdefMessagePigeon? {
@@ -314,7 +339,7 @@ class NfcManagerPlugin: FlutterPlugin, ActivityAware, HostApiPigeon, BroadcastRe
     val handle = UUID.randomUUID().toString()
     val pigeonTag = toTagPigeon(tag, handle)
     cachedTags[handle] = tag
-    activity.runOnUiThread { flutterApi.onTagDiscovered(pigeonTag) { /* no op */ } }
+    flutterApi.onTagDiscovered(pigeonTag) { /* no op */ }
   }
 
   private fun getAdapter(): NfcAdapter {
@@ -325,23 +350,15 @@ class NfcManagerPlugin: FlutterPlugin, ActivityAware, HostApiPigeon, BroadcastRe
     val tag = cachedTags[handle] ?: run {
       throw FlutterError("tag_not_found", "You may have disable the session.", null)
     }
+    // Each get(tag) creates a new wrapper. Only the connected instance can transceive.
+    val connected = connectedTech
+    if (connected is T && connected.tag === tag) return connected
     val tech = getMethod(tag) ?: run {
       throw FlutterError("tag_not_found", "The tag cannot be converted to ${T::class.java.name}.", null)
     }
-    val connectedTech = connectedTech ?: run {
-      tech.connect()
-      connectedTech = tech
-      return tech
-    }
-    if (connectedTech.tag != tech.tag || connectedTech::class.java.name != tech::class.java.name) {
-      try {
-        connectedTech.close()
-      } catch (e: Exception) {
-        /* no op */
-      }
-      tech.connect()
-      this.connectedTech = tech
-    }
+    closeTech()
+    tech.connect()
+    connectedTech = tech
     return tech
   }
 }

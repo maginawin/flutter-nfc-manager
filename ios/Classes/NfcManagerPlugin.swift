@@ -24,12 +24,15 @@ public class NfcManagerPlugin: NSObject, FlutterPlugin, HostApiPigeon {
     if tagSession != nil || vasSession != nil {
       throw FlutterError(code: "session_already_exists", message: "Multiple sessions cannot be active at the same time.", details: nil)
     }
-    tagSession = NFCTagReaderSession(pollingOption: convert(pollingOptions), delegate: self)
+    guard let session = NFCTagReaderSession(pollingOption: convert(pollingOptions), delegate: self, queue: .main) else {
+      throw FlutterError(code: "unavailable", message: "Cannot start NFC.", details: nil)
+    }
+    tagSession = session
     if let alertMessage = alertMessage {
       tagSession?.alertMessage = alertMessage
     }
     shouldInvalidateSessionAfterFirstRead = invalidateAfterFirstRead
-    tagSession?.begin()
+    session.begin()
   }
 
   func tagSessionInvalidate(alertMessage: String?, errorMessage: String?) throws {
@@ -628,54 +631,40 @@ public class NfcManagerPlugin: NSObject, FlutterPlugin, HostApiPigeon {
 
 extension NfcManagerPlugin: NFCTagReaderSessionDelegate {
   public func tagReaderSessionDidBecomeActive(_ session: NFCTagReaderSession) {
-    DispatchQueue.main.sync {
-      flutterApi.tagSessionDidBecomeActive { _ in /* no op */ }
-    }
+    guard tagSession === session else { return }
+    flutterApi.tagSessionDidBecomeActive { _ in /* no op */ }
   }
 
   public func tagReaderSession(_ session: NFCTagReaderSession, didInvalidateWithError error: Error) {
-    let pigeonError = NfcReaderSessionErrorPigeon(
-      code: convert((error as! NFCReaderError).code),
-      message: error.localizedDescription
-    )
-    DispatchQueue.main.sync {
-      flutterApi.tagSessionDidInvalidateWithError(error: pigeonError) { _ in /* no op */ }
-    }
+    // Only the active session owns cached handles and the Flutter callbacks.
+    guard tagSession === session else { return }
+    tagSession = nil
+    cachedTags.removeAll()
+    let code = (error as? NFCReaderError)?.code ?? .readerSessionInvalidationErrorSessionTerminatedUnexpectedly
+    let pigeonError = NfcReaderSessionErrorPigeon(code: convert(code), message: error.localizedDescription)
+    flutterApi.tagSessionDidInvalidateWithError(error: pigeonError) { _ in /* no op */ }
   }
 
   public func tagReaderSession(_ session: NFCTagReaderSession, didDetect tags: [NFCTag]) {
-    session.connect(to: tags.first!) { error in
-      if let error = error {
-        // skip tag detection
-        print(error)
-        if !self.shouldInvalidateSessionAfterFirstRead {
-          session.restartPolling()
-        }
+    guard tagSession === session else { return }
+    guard tags.count == 1, let detected = tags.first else {
+      session.restartPolling()
+      return
+    }
+    session.connect(to: detected) { error in
+      guard self.tagSession === session else { return }
+      guard error == nil else {
+        session.restartPolling()
         return
       }
-      convert(tags.first!) { tag, pigeon, error in
-        if let error = error {
-          // skip tag detection
-          print(error)
-          if !self.shouldInvalidateSessionAfterFirstRead {
-            session.restartPolling()
-          }
+      convert(detected) { tag, pigeon, error in
+        guard self.tagSession === session else { return }
+        guard error == nil, let pigeon = pigeon else {
+          session.restartPolling()
           return
         }
-        guard let pigeon = pigeon else {
-          // skip tag detection
-          if !self.shouldInvalidateSessionAfterFirstRead {
-            session.restartPolling()
-          }
-          return
-        }
-
         self.cachedTags[pigeon.handle] = tag
-
-        DispatchQueue.main.sync {
-          self.flutterApi.tagSessionDidDetect(tag: pigeon) { _ in /* no op */ }
-        }
-
+        self.flutterApi.tagSessionDidDetect(tag: pigeon) { _ in /* no op */ }
         if !self.shouldInvalidateSessionAfterFirstRead {
           session.restartPolling()
         }
@@ -934,7 +923,7 @@ private func convert(_ value: NFCReaderError.Code) -> NfcReaderErrorCodePigeon {
     // See: https://github.com/okadan/flutter-nfc-manager/issues/249
     if (value.rawValue == 7) { return .readerErrorIneligible }
     if (value.rawValue == 8) { return .readerErrorAccessNotAccepted }
-    fatalError()
+    return .readerSessionInvalidationErrorSessionTerminatedUnexpectedly
   }
 }
 
