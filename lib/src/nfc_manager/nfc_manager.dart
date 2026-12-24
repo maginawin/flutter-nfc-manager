@@ -39,6 +39,9 @@ abstract class NfcManager {
   /// (iOS only) [onSessionErrorIos] is called when the session is invalidated for some reason after the session has started.
   ///
   /// (Android only) [noPlatformSoundsAndroid] is used to disable platform sounds at the tag discovery. Default is false.
+  ///
+  /// (Android only) [skipNdefCheckAndroid] disables NDEF probing during discovery.
+  /// Enable it for raw protocols that must authenticate before reading tag data.
   Future<void> startSession({
     required Set<NfcPollingOption> pollingOptions,
     required void Function(NfcTag tag) onDiscovered,
@@ -46,6 +49,7 @@ abstract class NfcManager {
     bool invalidateAfterFirstReadIos = true,
     void Function(NfcReaderSessionErrorIos)? onSessionErrorIos,
     bool noPlatformSoundsAndroid = false,
+    bool skipNdefCheckAndroid = false,
   });
 
   /// Stops the NFC session and unregister callbacks.

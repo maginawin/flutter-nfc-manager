@@ -22,6 +22,7 @@ final class NfcManagerIosPlatform implements NfcManager {
     bool invalidateAfterFirstReadIos = true,
     void Function(NfcReaderSessionErrorIos)? onSessionErrorIos,
     bool noPlatformSoundsAndroid = false,
+    bool skipNdefCheckAndroid = false,
   }) {
     return NfcManagerIos.instance.tagSessionBegin(
       pollingOptions: pollingOptions,

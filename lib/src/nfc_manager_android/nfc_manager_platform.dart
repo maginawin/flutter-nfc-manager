@@ -27,6 +27,7 @@ final class NfcManagerAndroidPlatform implements NfcManager {
     bool invalidateAfterFirstReadIos = true,
     void Function(NfcReaderSessionErrorIos)? onSessionErrorIos,
     bool noPlatformSoundsAndroid = false,
+    bool skipNdefCheckAndroid = false,
   }) {
     return NfcManagerAndroid.instance.enableReaderMode(
       flags: {
@@ -41,6 +42,7 @@ final class NfcManagerAndroidPlatform implements NfcManager {
           NfcReaderFlagAndroid.nfcF,
         },
         if (noPlatformSoundsAndroid) ...{NfcReaderFlagAndroid.noPlatformSounds},
+        if (skipNdefCheckAndroid) NfcReaderFlagAndroid.skipNdefCheck,
       },
       onTagDiscovered: onDiscovered,
     );
